@@ -90,6 +90,12 @@
     .detail-row { display: flex; justify-content: space-between; gap: 8px; }
     .detail-row strong { color: #c9d1d9; font-weight: 500; text-align: right; }
     .updated { position: absolute; right: 18px; bottom: 14px; color: #6e7681; font-size: .72rem; }
+    .site-link {
+      position: absolute; left: 18px; bottom: 14px;
+      color: var(--blue); font-size: .78rem; text-decoration: none;
+      border-bottom: 1px solid transparent;
+    }
+    .site-link:hover { border-bottom-color: var(--blue); }
     .message { margin-top: 11px; color: var(--muted); font-size: .82rem; }
     .status-error .message { color: #ffaaa5; }
     .trend-section {
@@ -163,6 +169,13 @@
         deepseek: '#58a6ff', moonshot: '#d2a8ff', zhipu: '#3fb950',
         dashscope: '#f2cc60', volcengine: '#ff7b72'
       };
+      const siteUrls = {
+        deepseek: 'https://platform.deepseek.com',
+        moonshot: 'https://platform.moonshot.cn',
+        zhipu: 'https://open.bigmodel.cn',
+        dashscope: 'https://bailian.console.aliyun.com',
+        volcengine: 'https://console.volcengine.com/ark'
+      };
       const labels = {
         ok: '正常', warn: '注意', danger: '危险', needs_aksk: '需配置 AK/SK', error: '错误'
       };
@@ -209,6 +222,7 @@
             <div class="card-head"><span class="provider-name">${escapeHtml(provider.name || id)}</span><span class="badge badge-${status}">${labels[status]}</span></div>
             <div class="balance${provider.balance == null ? ' muted' : ''}">${balance}</div>
             <div class="details">${rows}</div>${message}
+            <a class="site-link" href="${siteUrls[id]}" target="_blank" rel="noopener">官网 ↗</a>
             <div class="updated">更新于 ${escapeHtml(formatTime(provider.updated_at))}</div>
           </article>`;
         }).join('');
