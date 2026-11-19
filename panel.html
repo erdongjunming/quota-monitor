@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LLM 额度监控</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0d1117;
+      --surface: #161b22;
+      --surface-raised: #1c2128;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --green: #3fb950;
+      --amber: #d29922;
+      --red: #f85149;
+      --blue: #79c0ff;
+      --shadow: 0 10px 30px rgba(0, 0, 0, .22);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(circle at top right, #172033 0, var(--bg) 40rem);
+      color: var(--text);
+      font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    }
+    .shell { width: min(1180px, calc(100% - 32px)); margin: 0 auto; padding: 32px 0 52px; }
+    .topbar {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 24px;
+      padding-bottom: 28px;
+      border-bottom: 1px solid var(--border);
+    }
+    h1 { margin: 0; font-size: clamp(1.6rem, 3vw, 2.25rem); letter-spacing: -.03em; }
+    .subtitle { margin: 6px 0 0; color: var(--muted); }
+    .summary { display: flex; align-items: center; gap: 20px; text-align: right; }
+    .total-label { color: var(--muted); font-size: .82rem; }
+    .total { display: block; margin-top: 2px; font-size: 1.65rem; font-weight: 700; color: var(--text); }
+    .actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+    button {
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: var(--surface-raised);
+      color: var(--text);
+      cursor: pointer;
+      font: inherit;
+      padding: 7px 12px;
+      transition: border-color .2s, background .2s, transform .2s;
+    }
+    button:hover { border-color: var(--blue); background: #212936; }
+    button:active { transform: translateY(1px); }
+    button:disabled { cursor: wait; opacity: .55; }
+    .connection { color: var(--green); font-size: .84rem; }
+    .connection.offline { color: var(--red); }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-top: 24px;
+    }
+    .card {
+      position: relative;
+      min-height: 190px;
+      padding: 18px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: rgba(22, 27, 34, .94);
+      box-shadow: var(--shadow);
+    }
+    .card.status-danger { border-color: rgba(248, 81, 73, .8); }
+    .card.status-danger .balance { animation: pulse 1.7s ease-in-out infinite; }
+    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .provider-name { font-weight: 650; }
+    .badge { border-radius: 999px; padding: 2px 8px; font-size: .75rem; white-space: nowrap; }
+    .badge-ok { color: #aff5b8; background: rgba(46, 160, 67, .2); }
+    .badge-warn { color: #f0c36a; background: rgba(187, 128, 9, .2); }
+    .badge-danger { color: #ffaaa5; background: rgba(248, 81, 73, .2); }
+    .badge-needs_aksk { color: #b6d8f8; background: rgba(56, 139, 253, .19); }
+    .badge-error { color: #ffaaa5; background: rgba(139, 48, 48, .25); }
+    .balance { margin-top: 20px; font-size: 2rem; font-variant-numeric: tabular-nums; font-weight: 700; letter-spacing: -.035em; }
+    .balance.muted { color: var(--muted); font-size: 1.65rem; }
+    .details { display: grid; gap: 3px; margin-top: 10px; color: var(--muted); font-size: .82rem; }
+    .detail-row { display: flex; justify-content: space-between; gap: 8px; }
+    .detail-row strong { color: #c9d1d9; font-weight: 500; text-align: right; }
+    .updated { position: absolute; right: 18px; bottom: 14px; color: #6e7681; font-size: .72rem; }
+    .message { margin-top: 11px; color: var(--muted); font-size: .82rem; }
+    .status-error .message { color: #ffaaa5; }
+    .trend-section {
+      margin-top: 28px;
+      padding: 20px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: rgba(22, 27, 34, .94);
+      box-shadow: var(--shadow);
+    }
+    .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+    h2 { margin: 0; font-size: 1.05rem; }
+    .hint { color: var(--muted); font-size: .8rem; }
+    .chart-wrap { position: relative; height: 300px; margin-top: 12px; }
+    canvas { display: block; width: 100%; height: 100%; }
+    .empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); pointer-events: none; }
+    .legend { display: flex; flex-wrap: wrap; gap: 10px 18px; margin-top: 5px; color: var(--muted); font-size: .8rem; }
+    .legend-item { display: inline-flex; align-items: center; gap: 6px; }
+    .legend-dot { width: 9px; height: 9px; border-radius: 50%; }
+    footer { margin-top: 18px; color: var(--muted); font-size: .78rem; text-align: center; }
+    @keyframes pulse { 50% { opacity: .65; } }
+    @media (max-width: 680px) {
+      .shell { width: min(100% - 22px, 560px); padding-top: 22px; }
+      .topbar { display: block; }
+      .summary { justify-content: space-between; margin-top: 20px; text-align: left; }
+      .actions { margin-top: 0; }
+      .trend-section { padding: 15px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div>
+        <h1>LLM 额度监控</h1>
+        <p class="subtitle">本地聚合查看各家模型服务余额</p>
+        <div class="actions">
+          <button id="refreshButton" type="button">↻ 手动刷新</button>
+          <span id="connection" class="connection">连接中…</span>
+        </div>
+      </div>
+      <div class="summary">
+        <div>
+          <span class="total-label">总余额</span>
+          <strong id="totalBalance" class="total">¥—</strong>
+          <span id="lastUpdated" class="total-label">尚未刷新</span>
+        </div>
+      </div>
+    </header>
+
+    <section id="cards" class="cards" aria-live="polite"></section>
+
+    <section class="trend-section">
+      <div class="section-head">
+        <h2>余额趋势</h2>
+        <span id="snapshotHint" class="hint">数据按定时快照记录</span>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="trendCanvas" aria-label="余额趋势图"></canvas>
+        <div id="chartEmpty" class="empty">暂无历史快照</div>
+      </div>
+      <div id="legend" class="legend"></div>
+    </section>
+    <footer>quota-monitor · 数据只保存在本机</footer>
+  </main>
+
+  <script>
+    (() => {
+      const providerOrder = ['deepseek', 'moonshot', 'zhipu', 'dashscope', 'volcengine'];
+      const colors = {
+        deepseek: '#58a6ff', moonshot: '#d2a8ff', zhipu: '#3fb950',
+        dashscope: '#f2cc60', volcengine: '#ff7b72'
+      };
+      const labels = {
+        ok: '正常', warn: '注意', danger: '危险', needs_aksk: '需配置 AK/SK', error: '错误'
+      };
+      const detailLabels = {
+        deepseek: [['topped_up_balance', '充值'], ['granted_balance', '赠送']],
+        moonshot: [['cash_balance', '现金'], ['voucher_balance', '代金券']],
+        zhipu: [['total_spend', '累计花费'], ['today_spend', '今日花费']]
+      };
+      let providers = {};
+      let points = [];
+      let loading = false;
+      let refreshTimer = null;
+      let dangerNotified = new Set();
+
+      const $ = (id) => document.getElementById(id);
+      const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[char]));
+      const formatMoney = (value) => `¥${Number(value).toFixed(2)}`;
+      const formatDetail = (value) => value == null ? '—' : (typeof value === 'number' ? value.toFixed(2) : value);
+      const formatTime = (value) => {
+        if (!value) return '时间未知';
+        const date = new Date(value);
+        return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false });
+      };
+
+      function setConnection(online, message) {
+        const node = $('connection');
+        node.textContent = message || (online ? '已连接' : '后端未连接');
+        node.classList.toggle('offline', !online);
+      }
+
+      function renderCards() {
+        $('cards').innerHTML = providerOrder.map((id) => {
+          const provider = providers[id] || { id, name: id, status: 'error', balance: null, detail: {}, message: '暂无数据' };
+          const status = labels[provider.status] ? provider.status : 'error';
+          const balance = provider.balance == null ? '<span class="muted">—</span>' : formatMoney(provider.balance);
+          const rows = (detailLabels[id] || []).map(([key, label]) => {
+            if (!provider.detail || provider.detail[key] == null) return '';
+            return `<div class="detail-row"><span>${label}</span><strong>${escapeHtml(formatDetail(provider.detail[key]))}</strong></div>`;
+          }).join('');
+          const message = provider.message ? `<div class="message">${escapeHtml(provider.message)}</div>` : '';
+          return `<article class="card status-${status}">
+            <div class="card-head"><span class="provider-name">${escapeHtml(provider.name || id)}</span><span class="badge badge-${status}">${labels[status]}</span></div>
+            <div class="balance${provider.balance == null ? ' muted' : ''}">${balance}</div>
+            <div class="details">${rows}</div>${message}
+            <div class="updated">更新于 ${escapeHtml(formatTime(provider.updated_at))}</div>
+          </article>`;
+        }).join('');
+      }
+
+      function renderSummary(data) {
+        const total = providerOrder.reduce((sum, id) => {
+          const value = providers[id] && providers[id].balance;
+          return sum + (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+        }, 0);
+        $('totalBalance').textContent = formatMoney(total);
+        $('lastUpdated').textContent = `最后刷新 ${formatTime(data.updated_at)}`;
+        if (data.snapshot_interval_minutes) {
+          $('snapshotHint').textContent = `数据每 ${data.snapshot_interval_minutes} 分钟快照一次`;
+        }
+      }
+
+      function notifyDanger() {
+        const current = new Set(providerOrder.filter((id) => providers[id] && providers[id].status === 'danger'));
+        if ('Notification' in window && Notification.permission === 'granted') {
+          current.forEach((id) => {
+            if (!dangerNotified.has(id)) {
+              try {
+                new Notification(`${providers[id].name} 额度危险`, { body: `当前余额 ${formatMoney(providers[id].balance)}` });
+              } catch (_) {
+                return;
+              }
+              dangerNotified.add(id);
+            }
+          });
+        }
+        dangerNotified.forEach((id) => { if (!current.has(id)) dangerNotified.delete(id); });
+      }
+
+      function renderLegend() {
+        $('legend').innerHTML = providerOrder.map((id) => {
+          const name = providers[id] ? providers[id].name : id;
+          return `<span class="legend-item"><i class="legend-dot" style="background:${colors[id]}"></i>${escapeHtml(name)}</span>`;
+        }).join('');
+      }
+
+      function drawChart() {
+        const canvas = $('trendCanvas');
+        const wrap = canvas.parentElement;
+        const width = Math.max(300, wrap.clientWidth);
+        const height = Math.max(220, wrap.clientHeight);
+        const ratio = window.devicePixelRatio || 1;
+        canvas.width = width * ratio;
+        canvas.height = height * ratio;
+        const context = canvas.getContext('2d');
+        context.setTransform(ratio, 0, 0, ratio, 0, 0);
+        context.clearRect(0, 0, width, height);
+        const values = points.flatMap((point) => providerOrder.map((id) => point[id])).filter((value) => typeof value === 'number' && Number.isFinite(value));
+        $('chartEmpty').style.display = values.length ? 'none' : 'grid';
+        if (!values.length) return;
+        const pad = { left: 44, right: 14, top: 12, bottom: 30 };
+        const chartWidth = width - pad.left - pad.right;
+        const chartHeight = height - pad.top - pad.bottom;
+        const max = Math.max(1, ...values) * 1.12;
+        const x = (index) => pad.left + (points.length <= 1 ? chartWidth / 2 : index * chartWidth / (points.length - 1));
+        const y = (value) => pad.top + chartHeight - value / max * chartHeight;
+        context.strokeStyle = '#30363d';
+        context.lineWidth = 1;
+        context.font = '11px sans-serif';
+        context.fillStyle = '#8b949e';
+        for (let step = 0; step <= 4; step += 1) {
+          const value = max * step / 4;
+          const yPos = y(value);
+          context.beginPath(); context.moveTo(pad.left, yPos); context.lineTo(width - pad.right, yPos); context.stroke();
+          context.fillText(formatMoney(value), 2, yPos + 4);
+        }
+        context.fillText(formatTime(points[0].ts).slice(0, 16), pad.left, height - 8);
+        if (points.length > 1) context.fillText(formatTime(points[points.length - 1].ts).slice(0, 16), width - 116, height - 8);
+        providerOrder.forEach((id) => {
+          context.strokeStyle = colors[id]; context.lineWidth = 2; context.beginPath();
+          let drawing = false;
+          points.forEach((point, index) => {
+            const value = point[id];
+            if (typeof value !== 'number' || !Number.isFinite(value)) { drawing = false; return; }
+            if (!drawing) { context.moveTo(x(index), y(value)); drawing = true; } else context.lineTo(x(index), y(value));
+          });
+          context.stroke();
+        });
+      }
+
+      function scheduleRefresh(seconds) {
+        clearInterval(refreshTimer);
+        refreshTimer = setInterval(() => loadData(false), Math.max(1, Number(seconds) || 60) * 1000);
+      }
+
+      async function loadData(force) {
+        if (loading) return;
+        loading = true;
+        $('refreshButton').disabled = true;
+        const statusUrl = `/api/status${force ? '?force=1' : ''}`;
+        const [statusResult, historyResult] = await Promise.allSettled([
+          fetch(statusUrl).then((response) => { if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.json(); }),
+          fetch('/api/history?days=30').then((response) => { if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.json(); })
+        ]);
+        if (statusResult.status === 'fulfilled') {
+          const data = statusResult.value || {};
+          providers = data.providers && !Array.isArray(data.providers) ? data.providers : {};
+          renderCards(); renderSummary(data); notifyDanger(); setConnection(true);
+          scheduleRefresh(data.refresh_seconds || 60);
+        } else {
+          setConnection(false);
+        }
+        if (historyResult.status === 'fulfilled') {
+          points = Array.isArray(historyResult.value.points) ? historyResult.value.points : [];
+          renderLegend(); drawChart();
+        }
+        loading = false;
+        $('refreshButton').disabled = false;
+      }
+
+      function requestNotificationPermission() {
+        if ('Notification' in window && Notification.permission === 'default') {
+          Notification.requestPermission().then(() => notifyDanger()).catch(() => {});
+        }
+      }
+      document.addEventListener('pointerdown', requestNotificationPermission, { once: true });
+      $('refreshButton').addEventListener('click', () => loadData(true));
+      window.addEventListener('resize', drawChart);
+      renderCards(); renderLegend(); drawChart();
+      loadData(false);
+    })();
+  </script>
+</body>
+</html>
